@@ -420,10 +420,9 @@ function persistEaboState(state: PersistedEaboState) {
 function fmt(value: number, decimals = 2) {
   return value.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 }
-
 function fmtMoney(value: number) {
   const sign = value < 0 ? "-" : "";
-  return `${sign}$${fmt(Math.abs(value), 2)}`;
+  return `${sign}£${fmt(Math.abs(value), 2)}`;
 }
 
 function formatCountdown(seconds: number) {
@@ -811,7 +810,7 @@ export function EABOTestPage() {
     const allRequests = [...readLocalEaboRequests(), ...readLocalTopups(), ...readLocalWithdrawals()];
     if (allRequests.length > 0) return allRequests;
     return persistedState?.pendingRequests ?? [
-      { id: "1", type: "subscription", title: "Subscription", amount: 99, status: "Pending", network: "BTC", createdAt: Date.now() },
+      { id: "1", type: "subscription", title: "Subscription", amount: 300, status: "Pending", network: "BTC", createdAt: Date.now() },
       { id: "2", type: "topup", title: "Top-up", amount: 500, status: "Pending approval", network: "BTC", createdAt: Date.now() },
       { id: "3", type: "withdraw", title: "Withdrawal request", amount: 250, status: "Pending approval", network: "USDT TRC20", createdAt: Date.now() },
     ];
@@ -896,7 +895,7 @@ export function EABOTestPage() {
       const status = meta.subscription_status ?? "pending";
       const statusLabel = status === "approved" ? "Approved" : status === "declined" ? "Declined" : "Pending";
       const requestId = meta.subscription_request_id;
-      const currentAmount = meta.subscription_amount ?? pendingRequests.find((item) => item.title === "Subscription")?.amount ?? 99;
+      const currentAmount = meta.subscription_amount ?? pendingRequests.find((item) => item.title === "Subscription")?.amount ?? 300;
       const currentNetwork = meta.subscription_network ?? pendingRequests.find((item) => item.title === "Subscription")?.network ?? "BTC";
 
       if (requestId) {
@@ -1393,7 +1392,7 @@ export function EABOTestPage() {
           open: true,
           type: "subscribe",
           selectedNetwork: "BTC",
-          amount: "99",
+          amount: "300",
           address: getPaymentAddress("BTC"),
           countdown: 20 * 60,
           step: "plan-select",
@@ -1524,7 +1523,7 @@ export function EABOTestPage() {
   const removeBot = (id: string) => setBots((prev) => prev.filter((bot) => bot.id !== id));
 
   const openPaymentModal = (type: PaymentAction) => {
-    const defaultAmount = type === "subscribe" ? "99" : type === "topup" ? "500" : "250";
+    const defaultAmount = type === "subscribe" ? "300" : type === "topup" ? "500" : "250";
     const defaultNetwork = type === "withdraw" ? "USDT TRC20" : "BTC";
     const networkAddress = getPaymentAddress(defaultNetwork);
 
@@ -1542,7 +1541,7 @@ export function EABOTestPage() {
   };
 
   const proceedFromPlanSelect = (plan: "pro" | "premium") => {
-    const amount = plan === "premium" ? "300" : "99";
+    const amount = plan === "premium" ? "500" : "300";
     setPaymentModal((prev) => ({
       ...prev,
       subscriptionPlan: plan,
@@ -1825,14 +1824,14 @@ export function EABOTestPage() {
                       className="w-full rounded-xl border-2 p-4 text-left transition hover:bg-opacity-20" style={{ borderColor: paymentModal.subscriptionPlan === "pro" ? T.teal : T.border, background: paymentModal.subscriptionPlan === "pro" ? `${T.teal}20` : T.card }}
                     >
                       <div className="font-semibold">PRO</div>
-                      <div className="mt-1 text-sm" style={{ color: T.textDim }}>$99/month — Pro bot trading features</div>
+                      <div className="mt-1 text-sm" style={{ color: T.textDim }}>£300/month — Pro bot trading features</div>
                     </button>
                     <button
                       onClick={() => proceedFromPlanSelect("premium")}
                       className="w-full rounded-xl border-2 p-4 text-left transition hover:bg-opacity-20" style={{ borderColor: paymentModal.subscriptionPlan === "premium" ? T.teal : T.border, background: paymentModal.subscriptionPlan === "premium" ? `${T.teal}20` : T.card }}
                     >
                       <div className="font-semibold">PREMIUM</div>
-                      <div className="mt-1 text-sm" style={{ color: T.textDim }}>$300/month — Premium bot trading features</div>
+                      <div className="mt-1 text-sm" style={{ color: T.textDim }}>£500/month — Premium bot trading features</div>
                     </button>
                   </div>
                 ) : paymentModal.step === "details" ? (
@@ -1877,16 +1876,39 @@ export function EABOTestPage() {
 
                     <div className="mt-3 flex items-center justify-between rounded-2xl border p-3" style={{ background: T.card, borderColor: T.border }}>
                       <div className="pr-3">
-                        <div className="text-[10px] uppercase tracking-[0.2em]" style={{ color: T.textFaint }}>{paymentModal.type === "withdraw" ? "Destination wallet" : "Deposit address"}</div>
-                        <div className="mt-1 break-all font-mono text-xs" style={{ color: T.text }}>{paymentModal.address}</div>
-                      </div>
-                      <div className="rounded-xl border p-2" style={{ background: T.cardAlt, borderColor: T.border }}>
-                        <div className="grid grid-cols-4 gap-1">
-                          {Array.from({ length: 24 }).map((_, index) => (
-                            <div key={index} className="h-2.5 w-2.5 rounded-sm" style={{ background: index % 2 === 0 ? T.teal : T.textFaint }} />
-                          ))}
-                        </div>
-                      </div>
+  <div
+    className="text-[10px] uppercase tracking-[0.2em]"
+    style={{ color: T.textFaint }}
+  >
+    {paymentModal.type === "withdraw" ? "Destination wallet" : "Deposit address"}
+  </div>
+
+  <button
+    type="button"
+    className="mt-1 w-full text-left"
+    onClick={(e) => {
+      navigator.clipboard?.writeText(paymentModal.address);
+      e.currentTarget.querySelector(".copy-label").textContent = "Copied!";
+      setTimeout(() => {
+        e.currentTarget.querySelector(".copy-label").textContent = "Tap to copy";
+      }, 1500);
+    }}
+  >
+    <div
+      className="break-all font-mono text-xs"
+      style={{ color: T.text }}
+    >
+      {paymentModal.address}
+    </div>
+
+    <div
+      className="copy-label mt-2 text-[10px]"
+      style={{ color: T.teal }}
+    >
+      Tap to copy
+    </div>
+  </button>
+</div>
                     </div>
                   </>
                 )}
@@ -2058,11 +2080,11 @@ export function EABOTestPage() {
               <div className="flex gap-5">
                 <div>
                   <div className="text-[10px] uppercase tracking-[0.2em]" style={{ color: T.textFaint }}>Monthly plan</div>
-                  <div className="mt-1 font-mono text-lg font-semibold" style={{ color: T.teal }}>{fmtMoney(99)}<span className="ml-1 text-xs font-normal" style={{ color: T.textDim }}>/mo</span></div>
+                  <div className="mt-1 font-mono text-lg font-semibold" style={{ color: T.teal }}>{fmtMoney(300)}<span className="ml-1 text-xs font-normal" style={{ color: T.textDim }}>/mo</span></div>
                 </div>
                 <div>
                   <div className="text-[10px] uppercase tracking-[0.2em]" style={{ color: T.textFaint }}>Yearly plan</div>
-                  <div className="mt-1 font-mono text-lg font-semibold" style={{ color: T.teal }}>{fmtMoney(300)}<span className="ml-1 text-xs font-normal" style={{ color: T.textDim }}>/yr</span></div>
+                  <div className="mt-1 font-mono text-lg font-semibold" style={{ color: T.teal }}>{fmtMoney(500)}<span className="ml-1 text-xs font-normal" style={{ color: T.textDim }}>/yr</span></div>
                 </div>
               </div>
               <button onClick={() => openPaymentModal("subscribe")} className="flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition hover:brightness-110" style={{ background: T.teal, color: "#04231F" }}>
@@ -2455,7 +2477,7 @@ export function EABOTestPage() {
                               <div className="text-sm font-semibold">Subscribe for bot</div>
                               <div className="rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide" style={{ background: T.tealSoft, borderColor: `${T.teal}33`, color: T.teal }}>Premium</div>
                             </div>
-                            <div className="mt-1 text-xs leading-relaxed" style={{ color: T.textDim }}>Unlock premium automation and richer signals for {fmtMoney(99)}.</div>
+                            <div className="mt-1 text-xs leading-relaxed" style={{ color: T.textDim }}>Unlock premium automation and richer signals for {fmtMoney(300)}.</div>
                           </div>
                         </div>
                         <div className="shrink-0 rounded-full border px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em]" style={{ background: T.tealSoft, borderColor: `${T.teal}33`, color: T.teal }}>Pro</div>
@@ -2474,11 +2496,11 @@ export function EABOTestPage() {
                         <div className="flex gap-5">
                           <div>
                             <div className="text-[10px] uppercase tracking-[0.2em]" style={{ color: T.textFaint }}>Monthly plan</div>
-                            <div className="mt-1 font-mono text-lg font-semibold" style={{ color: T.teal }}>{fmtMoney(99)}<span className="ml-1 text-xs font-normal" style={{ color: T.textDim }}>/mo</span></div>
+                            <div className="mt-1 font-mono text-lg font-semibold" style={{ color: T.teal }}>{fmtMoney(300)}<span className="ml-1 text-xs font-normal" style={{ color: T.textDim }}>/mo</span></div>
                           </div>
                           <div>
                             <div className="text-[10px] uppercase tracking-[0.2em]" style={{ color: T.textFaint }}>Yearly plan</div>
-                            <div className="mt-1 font-mono text-lg font-semibold" style={{ color: T.teal }}>{fmtMoney(300)}<span className="ml-1 text-xs font-normal" style={{ color: T.textDim }}>/yr</span></div>
+                            <div className="mt-1 font-mono text-lg font-semibold" style={{ color: T.teal }}>{fmtMoney(500)}<span className="ml-1 text-xs font-normal" style={{ color: T.textDim }}>/yr</span></div>
                           </div>
                         </div>
                         <button onClick={() => openPaymentModal("subscribe")} className="flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition hover:brightness-110" style={{ background: T.teal, color: "#04231F" }}>

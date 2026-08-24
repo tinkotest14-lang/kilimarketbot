@@ -405,16 +405,16 @@ function ProfilePage() {
   const displayedFreeMargin = eaboMetrics ? eaboMetrics.freeMargin : userMeta.balance * 0.68;
   const displayedOpenPositions = eaboMetrics?.openPositions ?? 0;
 
-  const accountRows = [
-    ["Account ID", user?.id ? user.id.slice(0, 12).toUpperCase() : "DEMO-100294"],
-    ["Currency", "USD"],
-    ["Leverage", "1:100"],
-    ["Balance", `$${displayedBalance.toFixed(2)}`],
-    ["Equity", `$${displayedEquity.toFixed(2)}`],
-    ["Used margin", `$${displayedUsedMargin.toFixed(2)}`],
-    ["Free margin", `$${displayedFreeMargin.toFixed(2)}`],
-    ["Open positions", String(displayedOpenPositions)],
-  ] as const;
+ const accountRows = [ 
+  ["Account ID", user?.id ? user.id.slice(0, 12).toUpperCase() : "LIVE-100294"], 
+  ["Currency", "GBP"], 
+  ["Leverage", "1:100"], 
+  ["Balance", `£${displayedBalance.toFixed(2)}`], 
+  ["Equity", `£${displayedEquity.toFixed(2)}`], 
+  ["Used margin", `£${displayedUsedMargin.toFixed(2)}`], 
+  ["Free margin", `£${displayedFreeMargin.toFixed(2)}`], 
+  ["Open positions", String(displayedOpenPositions)], 
+] as const;
 
   const activityItems = [
     { time: "09:32:14", text: "Subscription confirmed for Pro Bot", kind: "info" },
@@ -448,7 +448,7 @@ function ProfilePage() {
   ].sort((a: any, b: any) => {
     // Sort by status: pending first
     const statusOrder = { 'Pending': 0, 'Approved': 1, 'Declined': 2 };
-    return (statusOrder[a.status as keyof typeof statusOrder] ?? 99) - (statusOrder[b.status as keyof typeof statusOrder] ?? 99);
+    return (statusOrder[a.status as keyof typeof statusOrder] ?? 300) - (statusOrder[b.status as keyof typeof statusOrder] ?? 300);
   });
 
   return (

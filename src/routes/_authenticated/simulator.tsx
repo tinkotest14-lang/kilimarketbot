@@ -347,7 +347,7 @@ function fmt(v: number, decimals = 2) {
 
 function fmtMoney(v: number) {
   const sign = v < 0 ? "-" : "";
-  return `${sign}$${fmt(Math.abs(v), 2)}`;
+  return `${sign}£${fmt(Math.abs(v), 2)}`;
 }
 
 function useTweenedNumber(target: number, duration = 350) {
