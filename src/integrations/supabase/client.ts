@@ -5,6 +5,8 @@ import type { Database } from './types';
 const LOCAL_USERS_KEY = 'kili_local_auth_users';
 const LOCAL_USERS_META_KEY = 'kili_local_users_meta';
 const LOCAL_SESSION_KEY = 'kili_local_auth_session';
+const LOCAL_ADMIN_SESSION_KEY = 'kili_local_admin_session';
+const LOCAL_IMPERSONATION_KEY = 'kili_local_impersonation';
 const localAuthListeners = new Set<(event: string, session: Session | null) => void>();
 let fallbackToLocal = false;
 let _supabase: ReturnType<typeof createSupabaseClient> | undefined;
@@ -132,6 +134,50 @@ export function writeLocalUserMeta(email: string, changes: Record<string, any>) 
 
 export function getLocalSession(): Session | null {
   return getBrowserStorageItem<Session>(LOCAL_SESSION_KEY);
+}
+
+export function getLocalImpersonation() {
+  return getBrowserStorageItem<{ originalAdminId: string; impersonatedUserId: string; targetName: string; sessionId: string; startedAt: string; expiresAt: string; mode?: "local" | "server" }>(LOCAL_IMPERSONATION_KEY);
+}
+
+export function setServerImpersonation(session: { originalAdminId: string; impersonatedUserId: string; targetName: string; sessionId: string; startedAt: string; expiresAt: string }) {
+  setBrowserStorageItem(LOCAL_IMPERSONATION_KEY, { ...session, mode: "server" });
+}
+
+export function isLocalImpersonation() {
+  return getLocalImpersonation()?.mode === "local";
+}
+
+export function clearServerImpersonation() {
+  removeBrowserStorageItem(LOCAL_IMPERSONATION_KEY);
+}
+
+export function enterLocalTestUser(email: string) {
+  const session = getLocalSession();
+  const users = getLocalUsers();
+  if (!session || session.user?.email !== ADMIN_EMAIL) throw new Error('Only the local admin can enter test mode');
+  if (!users[email]) throw new Error('Target test user does not exist');
+
+  setBrowserStorageItem(LOCAL_ADMIN_SESSION_KEY, session);
+  const targetUser = { ...session.user, id: `local-${email}`, email } as User;
+  const targetSession = { ...session, user: targetUser } as Session;
+  setBrowserStorageItem(LOCAL_IMPERSONATION_KEY, {
+    originalAdminId: session.user.id,
+    impersonatedUserId: targetUser.id,
+    targetName: email,
+    sessionId: `local-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+    startedAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+    mode: "local",
+  });
+  setLocalSession(targetSession);
+}
+
+export function exitLocalTestUser() {
+  const adminSession = getBrowserStorageItem<Session>(LOCAL_ADMIN_SESSION_KEY);
+  removeBrowserStorageItem(LOCAL_ADMIN_SESSION_KEY);
+  removeBrowserStorageItem(LOCAL_IMPERSONATION_KEY);
+  if (adminSession) setLocalSession(adminSession);
 }
 
 function setLocalSession(session: Session) {

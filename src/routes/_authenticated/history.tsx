@@ -1,8 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Activity, Bot, Clock3, PauseCircle, PlayCircle, TrendingUp } from "lucide-react";
 import { useBotEngine } from "@/lib/bot/runner";
 import { cn } from "@/lib/utils";
+import { getImpersonatedAccountSnapshot } from "@/lib/impersonation.functions";
 
 export const Route = createFileRoute("/_authenticated/history")({
   head: () => ({
@@ -17,16 +18,35 @@ export const Route = createFileRoute("/_authenticated/history")({
 });
 
 function HistoryPage() {
-  const { sessions, logs, refresh, loadLogs } = useBotEngine();
+  const { user: authUser } = useAuth();
+  const engine = useBotEngine();
+  const [testSession, setTestSession] = useState<any | null>(null);
+  const [impersonatedSessions, setImpersonatedSessions] = useState<any[] | null>(null);
+  const sessions = impersonatedSessions ? impersonatedSessions : (testSession ? [] : engine.sessions);
 
   useEffect(() => {
+    const snapshot = localStorage.getItem('kili_test_session');
+    if (snapshot) setTestSession(JSON.parse(snapshot));
+  }, []);
+  const { logs, refresh, loadLogs } = engine;
+
+  useEffect(() => {
+    void getImpersonatedAccountSnapshot()
+      .then((snapshot) => {
+        if (snapshot && !snapshot.expired) setImpersonatedSessions(snapshot.botSessions);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (impersonatedSessions) return;
     void refresh();
-  }, [refresh]);
+  }, [impersonatedSessions, refresh]);
 
   useEffect(() => {
     if (sessions.length === 0) return;
     void Promise.all(sessions.slice(0, 6).map((session) => loadLogs(session.id)));
-  }, [loadLogs, sessions]);
+  }, [impersonatedSessions, loadLogs, sessions]);
 
   const summary = useMemo(() => {
     const active = sessions.filter((session) => session.status === "running").length;

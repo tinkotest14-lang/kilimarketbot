@@ -8,6 +8,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { supabase } from "@/integrations/supabase/client";
 import { fetchTicker } from "@/lib/market/feed";
 import { cn } from "@/lib/utils";
+import { getImpersonatedAccountSnapshot } from "@/lib/impersonation.functions";
 
 interface PortfolioItem {
   symbol: string;
@@ -38,18 +39,27 @@ export const Route = createFileRoute("/_authenticated/portfolio")({
 });
 
 function PortfolioPage() {
-  const { user } = useAuth();
+  const { user: authUser } = useAuth();
   const [positions, setPositions] = useState<PortfolioItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [amount, setAmount] = useState("");
   const [balance, setBalance] = useState(0);
   const [transactions, setTransactions] = useState<PortfolioTransaction[]>([]);
   const [livePrices, setLivePrices] = useState<Record<string, number>>({});
+  const [testModeLoaded, setTestModeLoaded] = useState(false);
+  const [testSession, setTestSession] = useState<any | null>(null);
+  const user = testSession ? { ...authUser, id: testSession.impersonatedUserId, email: testSession.targetName } : authUser;
+
+  useEffect(() => {
+    const snapshot = localStorage.getItem('kili_test_session');
+    if (snapshot) setTestSession(JSON.parse(snapshot));
+  }, []);
 
   const storageKey = user?.id ? `portfolio:${user.id}` : "portfolio:guest";
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (testModeLoaded) return;
     const saved = window.localStorage.getItem(storageKey);
     if (!saved) return;
     try {
@@ -59,10 +69,11 @@ function PortfolioPage() {
     } catch {
       window.localStorage.removeItem(storageKey);
     }
-  }, [storageKey]);
+  }, [storageKey, testModeLoaded]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (testModeLoaded) return;
     window.localStorage.setItem(storageKey, JSON.stringify({ balance, transactions }));
   }, [balance, storageKey, transactions]);
 
@@ -70,6 +81,50 @@ function PortfolioPage() {
     let active = true;
 
     void (async () => {
+      try {
+        const snapshot = await getImpersonatedAccountSnapshot();
+        if (snapshot && !snapshot.expired) {
+          if (active) {
+            setTestModeLoaded(true);
+            setBalance(Number(snapshot.user.balance ?? 0));
+            setPositions((snapshot.trades ?? []).filter((trade: PortfolioItem) => (trade.status ?? "open") === "open"));
+            setTransactions([
+              ...(snapshot.topups ?? []).map((request: any) => ({
+                id: request.id,
+                type: "top-up" as const,
+                amount: Number(request.amount ?? 0),
+                timestamp: request.created_at,
+              })),
+              ...(snapshot.withdrawals ?? []).map((request: any) => ({
+                id: request.id,
+                type: "withdrawal" as const,
+                amount: Number(request.amount ?? 0),
+                timestamp: request.created_at,
+              })),
+            ].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()).slice(0, 8));
+            setLoading(false);
+          }
+          return;
+        }
+      } catch {
+        // Normal users are not allowed to request an impersonation snapshot.
+      }
+
+      const localUserId = user?.id?.startsWith("local-") ? user.id : null;
+      if (localUserId && typeof window !== "undefined") {
+        try {
+          const raw = window.localStorage.getItem("kili_local_trades");
+          const localTrades = raw ? JSON.parse(raw) : [];
+          if (active) {
+            setPositions(localTrades.filter((trade: PortfolioItem & { user_id?: string }) => trade.user_id === localUserId && (trade.status ?? "open") === "open"));
+            setLoading(false);
+          }
+        } catch {
+          if (active) setLoading(false);
+        }
+        return;
+      }
+
       const { data: authData } = await supabase.auth.getUser();
       const userId = authData.user?.id;
       if (!userId) {
@@ -94,6 +149,11 @@ function PortfolioPage() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (testModeLoaded || typeof window === "undefined") return;
+    window.localStorage.setItem(storageKey, JSON.stringify({ balance, transactions }));
+  }, [balance, storageKey, transactions, testModeLoaded]);
 
   useEffect(() => {
     if (positions.length === 0) {

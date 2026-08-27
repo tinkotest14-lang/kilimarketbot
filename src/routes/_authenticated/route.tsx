@@ -3,8 +3,9 @@ import { useEffect, useState } from "react";
 import { BottomNav } from "@/components/app/BottomNav";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
-import { ADMIN_EMAIL, getLocalUserMeta, isLocalMode, supabase, initializePageLocksForNewUser } from "@/integrations/supabase/client";
+import { ADMIN_EMAIL, clearServerImpersonation, exitLocalTestUser, getLocalImpersonation, getLocalUserMeta, isLocalImpersonation, isLocalMode, setServerImpersonation, supabase, initializePageLocksForNewUser } from "@/integrations/supabase/client";
 import { NAV_PAGES, pageLockKey } from "@/lib/page-locks";
+import { endImpersonation, getImpersonation } from "@/lib/impersonation.functions";
 
 function normalizePageLocks(value: unknown): Record<string, boolean> {
   if (!value) return {};
@@ -29,7 +30,10 @@ function AuthenticatedLayout() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const locationSearch = useRouterState({ select: (s) => s.location.search });
   const isAdmin = user?.email === ADMIN_EMAIL;
+  const hasActiveLocalTestSession = Boolean(getLocalImpersonation());
+  const hasAdminControl = isAdmin || hasActiveLocalTestSession;
   const [userPageLocks, setUserPageLocks] = useState<Record<string, boolean>>({});
+  const [testSession, setTestSession] = useState<any | null>(null);
 
   const currentPageKey = (() => {
     if (!pathname) return "";
@@ -48,6 +52,56 @@ function AuthenticatedLayout() {
   useEffect(() => {
     if (!loading && !user) void navigate({ to: "/auth", replace: true });
   }, [loading, user, navigate]);
+
+  useEffect(() => {
+    if (!user || !hasAdminControl) {
+      setTestSession(null);
+      return;
+    }
+    let active = true;
+    const refreshTestSession = () => {
+      const localSession = isLocalImpersonation() ? getLocalImpersonation() : null;
+      return (localSession ? Promise.resolve(localSession) : getImpersonation())
+        .then((session) => {
+        if (!active) return;
+        if (session?.expired || (session && Date.now() >= Date.parse(session.expiresAt))) {
+          if (isLocalImpersonation()) exitLocalTestUser();
+          else clearServerImpersonation();
+          setTestSession(null);
+          window.alert("Test session expired");
+          void navigate({ to: "/admin", replace: true });
+          return;
+        }
+        if (session && !isLocalImpersonation()) {
+          setServerImpersonation(session);
+          if (typeof window !== "undefined") {
+            window.localStorage.setItem('kili_test_session', JSON.stringify(session));
+          }
+        }
+        setTestSession(session);
+        })
+        .catch(() => setTestSession(null));
+    };
+    refreshTestSession();
+    const interval = window.setInterval(refreshTestSession, 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [user, hasAdminControl, navigate]);
+
+  async function exitTestMode() {
+    if (isLocalImpersonation()) exitLocalTestUser();
+    else {
+      await endImpersonation();
+      clearServerImpersonation();
+    }
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem('kili_test_session');
+    }
+    setTestSession(null);
+    void navigate({ to: "/admin", replace: true });
+  }
 
   useEffect(() => {
     const loadLocks = async () => {
@@ -109,7 +163,7 @@ function AuthenticatedLayout() {
     );
   }
 
-  if (!isAdmin && currentPageLocked) {
+  if (!hasAdminControl && currentPageLocked) {
     console.log('[AuthenticatedLayout] Page is locked', { currentPageKey, userPageLocks, isAdmin });
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-8 bg-background px-6 text-center pb-20">
@@ -138,6 +192,17 @@ function AuthenticatedLayout() {
 
   return (
     <div className="min-h-screen bg-background pb-20">
+      {testSession && (
+        <div className="sticky top-0 z-50 flex flex-wrap items-center justify-between gap-3 border-b border-amber-400/40 bg-amber-400 px-4 py-3 text-sm font-semibold text-amber-950">
+          <div>
+            <span className="mr-3 rounded bg-amber-950 px-2 py-1 text-xs font-bold text-amber-100">TEST MODE</span>
+            Viewing account as {testSession.targetName} · Administrator session active
+          </div>
+          <Button onClick={() => { void exitTestMode(); void navigate({ to: "/admin", replace: true }); }} variant="outline" className="border-amber-950/30 bg-amber-100 text-amber-950 hover:bg-amber-200">
+            Exit Test Mode
+          </Button>
+        </div>
+      )}
       <Outlet />
       <BottomNav userPageLocks={userPageLocks} />
     </div>

@@ -2,10 +2,11 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Cable } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
-import { getLocalUserMeta, writeLocalUserMeta, isLocalMode, isSupabaseConfigured, supabase } from "@/integrations/supabase/client";
+import { getLocalImpersonation, getLocalUserMeta, writeLocalUserMeta, isLocalMode, isSupabaseConfigured, supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { getImpersonatedAccountSnapshot } from "@/lib/impersonation.functions";
 
 const EABO_STORAGE_KEY = "eabo-sim-state-v1";
 
@@ -97,8 +98,12 @@ export const Route = createFileRoute("/_authenticated/profile")({
 });
 
 function ProfilePage() {
-  const { user } = useAuth();
+  const { user: authUser } = useAuth();
   const navigate = useNavigate();
+  const [testSession, setTestSession] = useState<any | null>(null);
+  const user = testSession ? { ...authUser, id: testSession.impersonatedUserId, email: testSession.targetName } : authUser;
+  const activeUserId = testSession?.impersonatedUserId ?? authUser?.id ?? null;
+  const activeUserEmail = testSession?.targetName ?? authUser?.email ?? null;
   const [mt5Open, setMt5Open] = useState(false);
   const [mt5Pending, setMt5Pending] = useState(false);
   const [mt5Form, setMt5Form] = useState({ login: "", password: "", server: "" });
@@ -110,17 +115,53 @@ function ProfilePage() {
   const [subscriptionRequests, setSubscriptionRequests] = useState<any[]>([]);
   const [topupRequests, setTopupRequests] = useState<any[]>([]);
   const [withdrawalRequests, setWithdrawalRequests] = useState<any[]>([]);
+  const [impersonatedSnapshot, setImpersonatedSnapshot] = useState<any | null>(null);
 
-  const refreshUserMeta = () => {
+  useEffect(() => {
+    const snapshot = localStorage.getItem('kili_test_session');
+    if (snapshot) setTestSession(JSON.parse(snapshot));
+  }, []);
+
+  const refreshUserMeta = async () => {
     if (!user) return;
+    try {
+      const snapshot = await getImpersonatedAccountSnapshot();
+      if (snapshot && !snapshot.expired) {
+      setImpersonatedSnapshot(snapshot);
+      const data = snapshot.user;
+      setUserMeta((current) => ({
+        ...current,
+        balance: Number(data.balance ?? 0),
+        subscribed: Boolean(data.subscribed),
+        subscription_status: data.subscription_status ?? null,
+        subscription_plan: data.subscription_plan ?? null,
+        subscription_amount: data.subscription_amount ?? null,
+        mt5_connected: Boolean(data.mt5_connected),
+        mt5_status: data.mt5_status ?? null,
+        mt5_details: data.mt5_details ?? null,
+        wallet_address: data.wallet_address ?? null,
+      }));
+      setSubscriptionRequests(snapshot.subscriptionRequests);
+      setTopupRequests(snapshot.topups);
+      setWithdrawalRequests(snapshot.withdrawals);
+      setEaboState(null);
+        return;
+      }
+    } catch {
+      // Normal users are not allowed to request an impersonation snapshot.
+    }
     if (isLocalMode()) {
       setUserMeta(getLocalUserMeta(user.email ?? ""));
       return;
     }
 
+    if (testSession) {
+      return;
+    }
+
     void (async () => {
       try {
-        const { data, error } = await supabase.from("users").select("balance, subscribed, subscription_status, subscription_plan, subscription_amount, mt5_connected, mt5_status, mt5_details, wallet_address").eq("id", user.id).single();
+        const { data, error } = await supabase.from("users").select("balance, subscribed, subscription_status, subscription_plan, subscription_amount, mt5_connected, mt5_status, mt5_details, wallet_address").eq("id", authUser.id).single();
         if (!error && data) {
           setUserMeta({
             balance: Number(data.balance ?? 10000),
@@ -144,9 +185,38 @@ function ProfilePage() {
   };
 
   const loadUserRequests = () => {
-    if (!user || isLocalMode()) return;
+    if (!user) return;
 
     void (async () => {
+      try {
+        const snapshot = await getImpersonatedAccountSnapshot();
+        if (snapshot && !snapshot.expired) {
+          setImpersonatedSnapshot(snapshot);
+          setSubscriptionRequests(snapshot.subscriptionRequests);
+          setTopupRequests(snapshot.topups);
+          setWithdrawalRequests(snapshot.withdrawals);
+          return;
+        }
+      } catch {
+        // Normal users are not allowed to request an impersonation snapshot.
+      }
+
+      if (isLocalMode()) {
+        const localUserId = user.id;
+        const readLocalList = (key: string) => {
+          try {
+            const raw = window.localStorage.getItem(key);
+            return raw ? JSON.parse(raw) : [];
+          } catch {
+            return [];
+          }
+        };
+        setSubscriptionRequests(readLocalList("kili_local_eabo_requests").filter((request: any) => request.user_id === localUserId || request.user_email === user.email));
+        setTopupRequests(readLocalList("kili_local_topups").filter((request: any) => request.user_id === localUserId || request.user_email === user.email));
+        setWithdrawalRequests(readLocalList("kili_local_withdrawals").filter((request: any) => request.user_id === localUserId || request.user_email === user.email));
+        return;
+      }
+
       try {
         // Load subscription requests
         const { data: subData } = await supabase
@@ -181,24 +251,24 @@ function ProfilePage() {
   };
 
   useEffect(() => {
-    refreshUserMeta();
+    void refreshUserMeta();
     loadUserRequests();
-    
+
     // Add real-time listener for subscription updates from admin
-    if (!user?.id || isLocalMode()) return;
-    
+    if (!activeUserId || isLocalMode()) return;
+
     const subscriptions = [];
 
     // Listen to user updates
     const userSub = supabase
-      .channel(`user:${user.id}`)
+      .channel(`user:${activeUserId}`)
       .on(
         'postgres_changes',
         {
           event: 'UPDATE',
           schema: 'public',
           table: 'users',
-          filter: `id=eq.${user.id}`,
+          filter: `id=eq.${activeUserId}`,
         },
         (payload) => {
           console.log('[Profile] User updated:', payload);
@@ -222,14 +292,14 @@ function ProfilePage() {
 
     // Listen to subscription requests changes
     const subReqSub = supabase
-      .channel(`subscription_requests:${user.id}`)
+      .channel(`subscription_requests:${activeUserId}`)
       .on(
         'postgres_changes',
         {
           event: '*',
           schema: 'public',
           table: 'subscription_requests',
-          filter: `user_id=eq.${user.id}`,
+          filter: `user_id=eq.${activeUserId}`,
         },
         () => {
           console.log('[Profile] Subscription requests changed');
@@ -241,14 +311,14 @@ function ProfilePage() {
 
     // Listen to topups changes
     const topupSub = supabase
-      .channel(`topups:${user.id}`)
+      .channel(`topups:${activeUserId}`)
       .on(
         'postgres_changes',
         {
           event: '*',
           schema: 'public',
           table: 'topups',
-          filter: `user_id=eq.${user.id}`,
+          filter: `user_id=eq.${activeUserId}`,
         },
         () => {
           console.log('[Profile] Topups changed');
@@ -260,14 +330,14 @@ function ProfilePage() {
 
     // Listen to withdrawals changes
     const withdrawSub = supabase
-      .channel(`withdrawals:${user.id}`)
+      .channel(`withdrawals:${activeUserId}`)
       .on(
         'postgres_changes',
         {
           event: '*',
           schema: 'public',
           table: 'withdrawals',
-          filter: `user_id=eq.${user.id}`,
+          filter: `user_id=eq.${activeUserId}`,
         },
         () => {
           console.log('[Profile] Withdrawals changed');
@@ -282,7 +352,7 @@ function ProfilePage() {
         if (sub) supabase.removeChannel(sub);
       });
     };
-  }, [user]);
+  }, [activeUserId, activeUserEmail]);
 
   async function submitMt5Request() {
     if (!user) return;
@@ -355,12 +425,12 @@ function ProfilePage() {
     if (typeof window === "undefined") return;
 
     const handleMetaUpdate = () => {
-      refreshUserMeta();
+      void refreshUserMeta();
     };
 
     const handleStorage = (event: StorageEvent) => {
       if (event.key === "kili_local_users_meta" || event.key === "kili-local-user-meta-refresh") {
-        refreshUserMeta();
+        void refreshUserMeta();
       }
     };
 
@@ -370,10 +440,14 @@ function ProfilePage() {
       window.removeEventListener("kili-local-user-meta-updated", handleMetaUpdate);
       window.removeEventListener("storage", handleStorage);
     };
-  }, [user]);
+  }, [activeUserId, activeUserEmail]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (getLocalImpersonation() || impersonatedSnapshot) {
+      setEaboState(null);
+      return;
+    }
     // Load immediately and then keep in sync via BroadcastChannel/storage polling
     setEaboState(loadPersistedEaboState());
 
@@ -396,14 +470,14 @@ function ProfilePage() {
       channel?.close();
       window.clearInterval(refresh);
     };
-  }, []);
+  }, [impersonatedSnapshot]);
 
   const eaboMetrics = computeEaboMetrics(eaboState);
   const displayedBalance = userMeta.balance;
-  const displayedEquity = eaboMetrics ? eaboMetrics.equity : userMeta.balance * 1.03;
-  const displayedUsedMargin = eaboMetrics ? eaboMetrics.usedMargin : userMeta.balance * 0.32;
-  const displayedFreeMargin = eaboMetrics ? eaboMetrics.freeMargin : userMeta.balance * 0.68;
-  const displayedOpenPositions = eaboMetrics?.openPositions ?? 0;
+  const displayedEquity = impersonatedSnapshot ? userMeta.balance : eaboMetrics ? eaboMetrics.equity : userMeta.balance * 1.03;
+  const displayedUsedMargin = impersonatedSnapshot ? 0 : eaboMetrics ? eaboMetrics.usedMargin : userMeta.balance * 0.32;
+  const displayedFreeMargin = impersonatedSnapshot ? userMeta.balance : eaboMetrics ? eaboMetrics.freeMargin : userMeta.balance * 0.68;
+  const displayedOpenPositions = impersonatedSnapshot ? 0 : eaboMetrics?.openPositions ?? 0;
 
  const accountRows = [ 
   ["Account ID", user?.id ? user.id.slice(0, 12).toUpperCase() : "LIVE-100294"], 
@@ -460,7 +534,7 @@ function ProfilePage() {
         <dl className="mt-3 space-y-2 text-sm">
           <div className="flex justify-between gap-4">
             <dt className="text-muted-foreground">Email</dt>
-            <dd className="font-medium">{user?.email}</dd>
+            <dd className="font-medium">{impersonatedSnapshot?.user?.email ?? user?.email}</dd>
           </div>
           <div className="flex justify-between gap-4">
             <dt className="text-muted-foreground">Account ID</dt>

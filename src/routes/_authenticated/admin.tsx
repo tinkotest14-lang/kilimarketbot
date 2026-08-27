@@ -1,13 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { supabase, isSupabaseConfigured, isLocalMode, ADMIN_EMAIL, getLocalSession, getLocalUserMeta, writeLocalUserMeta } from "@/integrations/supabase/client";
+import { supabase, isSupabaseConfigured, isLocalMode, ADMIN_EMAIL, getLocalSession, getLocalUserMeta, writeLocalUserMeta, enterLocalTestUser, setServerImpersonation } from "@/integrations/supabase/client";
 import { NAV_PAGES, pageLockKey } from "@/lib/page-locks";
 import { fetchTicker } from "@/lib/market/feed";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DEFAULT_PAYMENT_WALLETS, PAYMENT_WALLET_NETWORKS, getPaymentAddress, setPaymentWallets } from "@/lib/payment-wallets";
 import { fetchAdminTradeOverview, adminAddBalance, adminResetBalance, approveSubscriptionRequest as approveSubscriptionRequestFn, declineSubscriptionRequest as declineSubscriptionRequestFn, updateUserSubscription, updateUserPageLocks, updateUserTradingOutcomeMode, adminCreateManualTrade } from "@/lib/admin-trades.functions";
+import { startImpersonation } from "@/lib/impersonation.functions";
 import { debugEcho } from "@/lib/debug.functions";
 import {
   Dialog,
@@ -307,6 +308,34 @@ function AdminPage() {
       console.warn("Admin loadAll partial failure:", err?.message ?? err);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function enterTestAccount(user: any) {
+    try {
+      let testSessionData: any = null;
+      if (String(user.id).startsWith("local-")) {
+        enterLocalTestUser(user.email);
+        testSessionData = {
+          impersonatedUserId: user.id,
+          targetName: user.email,
+          startedAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+        };
+      } else {
+        const session = await startImpersonation({ data: { targetUserId: user.id } });
+        testSessionData = session;
+      }
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem('kili_test_session', JSON.stringify(testSessionData));
+      }
+      if (testSessionData && !String(testSessionData.impersonatedUserId || '').startsWith('local-')) {
+        setServerImpersonation(testSessionData);
+      }
+      toast.success(`Test mode started for ${user.email ?? user.id}`);
+      window.location.assign("/charts");
+    } catch (err: any) {
+      toast.error(err?.message ?? "Could not start test mode");
     }
   }
 
@@ -1190,6 +1219,7 @@ function AdminPage() {
                           <Button onClick={() => void resetUserBalance(u)}>Reset</Button>
                           
                           <Button onClick={() => void lockUser(u, !u.locked)}>{u.locked ? 'Unlock' : 'Lock'}</Button>
+                          <Button onClick={() => void enterTestAccount(u)} variant="outline">Enter Test Account</Button>
                         </td>
                       </tr>
                     ))}

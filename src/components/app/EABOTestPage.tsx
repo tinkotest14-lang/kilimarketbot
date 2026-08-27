@@ -16,6 +16,7 @@ import {
   ArrowDown,
   ArrowUp,
   Bot,
+  Check,
   Circle,
   ChevronDown,
   ChevronUp,
@@ -786,6 +787,7 @@ export function EABOTestPage() {
   const persistedState = getPersistedEaboState();
   const [tab, setTab] = useState<TabKey>((search.tab as TabKey) ?? persistedState?.tab ?? "chart");
   const tickCountRef = useRef(0);
+  const botStartedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [market, setMarket] = useState<MarketState>(() => ({ ...seedMarket(), ...(persistedState?.market ?? {}) }));
   const [balance, setBalance] = useState(persistedState?.balance ?? START_BALANCE);
   const [positions, setPositions] = useState<Position[]>(persistedState?.positions ?? []);
@@ -793,6 +795,7 @@ export function EABOTestPage() {
   const [demoOutcomeMode, setDemoOutcomeMode] = useState<DemoOutcomeMode>("normal");
   const [activity, setActivity] = useState<ActivityItem[]>(persistedState?.activity ?? [{ t: Date.now(), text: "Simulation started — demo account funded with $10,000.00.", kind: "info" }]);
   const [bots, setBots] = useState<BotModel[]>(persistedState?.bots ?? []);
+  const [botStarted, setBotStarted] = useState(false);
   const [selectedSymbol, setSelectedSymbol] = useState(persistedState?.selectedSymbol ?? "XAUUSD");
   const [botForm, setBotForm] = useState(persistedState?.botForm ?? { symbol: "XAUUSD", strategyId: "momentum" as StrategyId, timeframe: "1h", checkSec: 60 });
   const [tradeForm, setTradeForm] = useState(persistedState?.tradeForm ?? { symbol: "XAUUSD", dir: 1 as 1 | -1, lots: 0.1 });
@@ -820,6 +823,10 @@ export function EABOTestPage() {
   useEffect(() => {
     setTab(search.tab as TabKey);
   }, [search.tab]);
+
+  useEffect(() => () => {
+    if (botStartedTimeoutRef.current) clearTimeout(botStartedTimeoutRef.current);
+  }, []);
 
   useEffect(() => {
     if (!user) return;
@@ -1444,6 +1451,9 @@ export function EABOTestPage() {
   const startBot = () => {
     const id = `bot-${Date.now()}`;
     setBots((prev) => [...prev, { id, symbol: botForm.symbol, strategyId: botForm.strategyId, timeframe: botForm.timeframe, checkSec: Number(botForm.checkSec), elapsed: 0, running: true, lastSignal: null, confHistory: [], decisions: [], sameDirectionStreak: 0, lastStreakDirection: null }]);
+    setBotStarted(true);
+    if (botStartedTimeoutRef.current) clearTimeout(botStartedTimeoutRef.current);
+    botStartedTimeoutRef.current = setTimeout(() => setBotStarted(false), 2500);
     logActivity(`Started ${STRATEGIES[botForm.strategyId].label} bot on ${botForm.symbol} (${botForm.timeframe}, checks every ${botForm.checkSec}s).`, "info");
   };
 
@@ -2163,7 +2173,7 @@ export function EABOTestPage() {
                     <input type="number" min="5" value={botForm.checkSec} onChange={(event) => setBotForm((prev) => ({ ...prev, checkSec: Number(event.target.value) }))} className="w-full rounded-lg border px-2.5 py-2 text-sm" style={{ background: T.cardAlt, borderColor: T.border, color: T.text }} />
                   </div>
                 </div>
-                <button onClick={handleStartBotClick} className="flex w-full items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-semibold" style={{ background: T.teal, color: "#04231F" }}><Play size={15} /> START BOT TRADING</button>
+                <button onClick={handleStartBotClick} className="flex w-full items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-semibold" style={{ background: botStarted ? "#16805F" : T.teal, color: "#04231F" }}>{botStarted ? <Check size={15} strokeWidth={3} /> : <Play size={15} />} {botStarted ? "BOT STARTED" : "START BOT TRADING"}</button>
               </Panel>
               <Panel>
                 <div className="mb-3 section-kicker">Live indicators</div>
@@ -2214,7 +2224,7 @@ export function EABOTestPage() {
                     <input type="number" min="5" value={botForm.checkSec} onChange={(event) => setBotForm((prev) => ({ ...prev, checkSec: Number(event.target.value) }))} className="w-full rounded-lg border px-2.5 py-2 text-sm" style={{ background: T.cardAlt, borderColor: T.border, color: T.text }} />
                   </div>
                 </div>
-                <button onClick={handleStartBotClick} className="flex w-full items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-semibold" style={{ background: T.teal, color: "#04231F" }}><Play size={15} /> Start bot</button>
+                <button onClick={handleStartBotClick} className="flex w-full items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-semibold" style={{ background: botStarted ? "#16805F" : T.teal, color: "#04231F" }}>{botStarted ? <Check size={15} strokeWidth={3} /> : <Play size={15} />} {botStarted ? "Bot started" : "Start bot"}</button>
               </Panel>
 
               <Panel>

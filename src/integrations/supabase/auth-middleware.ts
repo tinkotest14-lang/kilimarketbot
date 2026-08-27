@@ -69,8 +69,10 @@ export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server
 
     // Development local fallback token used by client-side local auth
     if (token === 'local-access-token') {
-      // Treat local admin sessions as authorized in development only.
-      // Provide minimal context with claims so server functions can check admin status.
+      const localUserEmail = request.headers.get('x-local-user-email');
+      if (!localUserEmail) {
+        throw new Error('Unauthorized: Local session identity missing');
+      }
       return next({
         context: {
           supabase: createClient<Database>(SUPABASE_URL!, SUPABASE_PUBLISHABLE_KEY!, {
@@ -78,7 +80,7 @@ export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server
             auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
           }),
           userId: 'local-admin',
-          claims: { email: 'admin@market.com', sub: 'local-admin' } as any,
+          claims: { email: localUserEmail, sub: `local-${localUserEmail}` } as any,
         },
       });
     }

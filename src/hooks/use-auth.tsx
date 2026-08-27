@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Session, User } from "@supabase/supabase-js";
-import { supabase, getLocalSession } from "@/integrations/supabase/client";
+import { supabase, getLocalImpersonation, getLocalSession } from "@/integrations/supabase/client";
 
 interface AuthValue {
   user: User | null;
@@ -39,8 +39,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => sub.subscription.unsubscribe();
   }, []);
 
+  const impersonation = getLocalImpersonation();
+  const visibleUser = session?.user && impersonation?.mode === "server"
+    ? { ...session.user, id: impersonation.impersonatedUserId, email: impersonation.targetName }
+    : session?.user;
+
   return (
-    <AuthContext.Provider value={{ session, user: session?.user ?? null, loading }}>
+    <AuthContext.Provider value={{ session, user: visibleUser ?? null, loading }}>
       {children}
     </AuthContext.Provider>
   );

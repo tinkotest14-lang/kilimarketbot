@@ -8,6 +8,7 @@ export const attachSupabaseAuth = createMiddleware({ type: 'function' }).client(
   async ({ next }) => {
     const { data } = await supabase.auth.getSession();
     let token = data.session?.access_token;
+    let localUserEmail = data.session?.user?.email;
 
     // If supabase client hasn't hydrated yet, fall back to the local session stored in localStorage
     if (!token && typeof window !== 'undefined') {
@@ -16,6 +17,7 @@ export const attachSupabaseAuth = createMiddleware({ type: 'function' }).client(
         if (raw) {
           const parsed = JSON.parse(raw);
           token = parsed?.access_token ?? token;
+          localUserEmail = parsed?.user?.email ?? localUserEmail;
         }
       } catch (e) {
         // ignore
@@ -26,7 +28,12 @@ export const attachSupabaseAuth = createMiddleware({ type: 'function' }).client(
     // Allow the local fallback token in development to be forwarded for serverFns
     const allowLocalToken = token === 'local-access-token';
     return next({
-      headers: validJwt || allowLocalToken ? { Authorization: `Bearer ${token}` } : {},
+      headers: validJwt || allowLocalToken
+        ? {
+            Authorization: `Bearer ${token}`,
+            ...(localUserEmail ? { "x-local-user-email": localUserEmail } : {}),
+          }
+        : {},
     });
   },
 );
