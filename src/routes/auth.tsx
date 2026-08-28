@@ -37,6 +37,10 @@ function AuthPage() {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [phone, setPhone] = useState("");
+  const [country, setCountry] = useState("");
+  const [address, setAddress] = useState("");
   const [busy, setBusy] = useState(false);
   const [signupCooldownUntil, setSignupCooldownUntil] = useState<number | null>(null);
 
@@ -53,6 +57,10 @@ function AuthPage() {
     event.preventDefault();
     if (!email || !password) {
       toast.error("Email and password are required");
+      return;
+    }
+    if (mode === "signup" && password !== confirmPassword) {
+      toast.error("Passwords do not match");
       return;
     }
 
@@ -152,6 +160,48 @@ function AuthPage() {
             onChange={(e) => setPassword(e.target.value)}
             className="h-14 rounded-xl bg-surface text-base"
           />
+          {mode === "signup" && (
+            <>
+              <Input
+                type="password"
+                autoComplete="new-password"
+                placeholder="Verify password"
+                aria-label="Verify password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="h-14 rounded-xl bg-surface text-base"
+              />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Input
+                  type="tel"
+                  autoComplete="tel"
+                  placeholder="Phone number"
+                  aria-label="Phone number"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="h-14 rounded-xl bg-surface text-base"
+                />
+                <Input
+                  type="text"
+                  autoComplete="country-name"
+                  placeholder="Country"
+                  aria-label="Country"
+                  value={country}
+                  onChange={(e) => setCountry(e.target.value)}
+                  className="h-14 rounded-xl bg-surface text-base"
+                />
+              </div>
+              <Input
+                type="text"
+                autoComplete="street-address"
+                placeholder="Address"
+                aria-label="Address"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                className="h-14 rounded-xl bg-surface text-base"
+              />
+            </>
+          )}
           <Button type="submit" disabled={busy} aria-busy={busy} className="mt-5 h-14 w-full rounded-xl text-base font-semibold">
             {busy ? (
               <>
