@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { DEFAULT_PAYMENT_WALLETS, PAYMENT_WALLET_NETWORKS, getPaymentAddress, setPaymentWallets } from "@/lib/payment-wallets";
 import { fetchAdminTradeOverview, adminAddBalance, adminResetBalance, approveSubscriptionRequest as approveSubscriptionRequestFn, declineSubscriptionRequest as declineSubscriptionRequestFn, updateUserSubscription, updateUserPageLocks, updateUserTradingOutcomeMode, adminCreateManualTrade } from "@/lib/admin-trades.functions";
 import { startImpersonation } from "@/lib/impersonation.functions";
+import { enterAdminResearchMode } from "@/lib/admin-research.functions";
 import { debugEcho } from "@/lib/debug.functions";
 import {
   Dialog,
@@ -29,7 +30,7 @@ export const Route = createFileRoute("/_authenticated/admin")({
   component: AdminPage,
 });
 
-type MenuKey = "users" | "wallets" | "trades" | "topups" | "withdrawals" | "mt5" | "requests" | "subscriptions" | "pagelock";
+type MenuKey = "users" | "wallets" | "trades" | "topups" | "withdrawals" | "mt5" | "requests" | "subscriptions" | "pagelock" | "research";
 
 function AdminPage() {
   const [users, setUsers] = useState<any[]>([]);
@@ -81,6 +82,9 @@ function AdminPage() {
   const [balanceAmount, setBalanceAmount] = useState<string>("");
   const [tradeForm, setTradeForm] = useState({ symbol: "BTCUSD", dir: 1, lots: 0.1 });
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [researchEmail, setResearchEmail] = useState("");
+  const [researchPassword, setResearchPassword] = useState("");
+  const [researchLoading, setResearchLoading] = useState(false);
 
   // Subscription editor state
   const [subscriptionDialogOpen, setSubscriptionDialogOpen] = useState(false);
@@ -336,6 +340,32 @@ function AdminPage() {
       window.location.assign("/charts");
     } catch (err: any) {
       toast.error(err?.message ?? "Could not start test mode");
+    }
+  }
+
+  async function enterResearchMode() {
+    if (!researchEmail.trim() || !researchPassword) {
+      toast.error("Enter the existing user's email and research password");
+      return;
+    }
+    setResearchLoading(true);
+    try {
+      const result = await enterAdminResearchMode({ data: { email: researchEmail, password: researchPassword } });
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("kili_research_session", JSON.stringify({
+          userId: result.userId,
+          email: result.user.email,
+          user: result.user,
+        }));
+      }
+      setResearchPassword("");
+      toast.success(`Research mode started for ${result.user.email}`);
+      window.location.assign("/eabottest?tab=botting");
+    } catch (err: any) {
+      console.error("[Admin Research] enter failed:", err);
+      toast.error(err?.message ?? "Research mode could not be started");
+    } finally {
+      setResearchLoading(false);
     }
   }
 
@@ -1064,6 +1094,11 @@ function AdminPage() {
               </button>
             </li>
             <li>
+              <button onClick={() => setMenu("research")} className={`w-full text-left p-2 rounded ${menu === "research" ? "bg-primary/10 font-semibold" : "hover:bg-surface"}`}>
+                Admin Research Login
+              </button>
+            </li>
+            <li>
               <button onClick={() => setMenu("subscriptions")} className={`w-full text-left p-2 rounded ${menu === "subscriptions" ? "bg-primary/10 font-semibold" : "hover:bg-surface"}`}>
                 Subscription Requests
               </button>
@@ -1129,6 +1164,11 @@ function AdminPage() {
                   </button>
                 </li>
                 <li>
+                  <button onClick={() => { setMenu("research"); setMobileOpen(false); }} className={`w-full text-left p-2 rounded ${menu === "research" ? "bg-primary/10 font-semibold" : "hover:bg-surface"}`}>
+                    Admin Research Login
+                  </button>
+                </li>
+                <li>
                   <button onClick={() => { setMenu("trades"); setMobileOpen(false); }} className={`w-full text-left p-2 rounded ${menu === "trades" ? "bg-primary/10 font-semibold" : "hover:bg-surface"}`}>
                     Trades
                   </button>
@@ -1177,6 +1217,35 @@ function AdminPage() {
         )}
 
         <section className="col-span-1 md:col-span-3">
+          {menu === "research" && (
+            <div className="max-w-xl">
+              <h2 className="text-lg font-semibold mb-2">Admin Research Login</h2>
+              <div className="rounded-lg border bg-card p-4 space-y-4">
+                <div>
+                  <label className="text-sm text-muted-foreground">User Email</label>
+                  <Input
+                    type="email"
+                    value={researchEmail}
+                    onChange={(event) => setResearchEmail(event.target.value)}
+                    placeholder="Existing user email"
+                  />
+                </div>
+                <div>
+                  <label className="text-sm text-muted-foreground">Research Password</label>
+                  <Input
+                    type="password"
+                    value={researchPassword}
+                    onChange={(event) => setResearchPassword(event.target.value)}
+                    placeholder="Admin research password"
+                  />
+                </div>
+                <Button onClick={() => void enterResearchMode()} disabled={researchLoading}>
+                  {researchLoading ? "Verifying..." : "Enter Research Mode"}
+                </Button>
+              </div>
+            </div>
+          )}
+
           {menu === "users" && (
             <div>
               <h2 className="text-lg font-semibold mb-2">Users</h2>

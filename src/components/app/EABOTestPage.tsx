@@ -3,6 +3,7 @@ import { useSearch } from "@tanstack/react-router";
 import { useAuth } from "@/hooks/use-auth";
 import { getLocalUserMeta, isLocalMode, isSupabaseConfigured, supabase, writeLocalUserMeta } from "@/integrations/supabase/client";
 import { getPaymentAddress } from "@/lib/payment-wallets";
+import { refreshAdminResearchMode, adminResearchCreateTrade, adminResearchCreateBotTrade, adminResearchCloseTrade, adminResearchSetBalance, adminResearchCreatePaymentRequest } from "@/lib/admin-research.functions";
 import { SYMBOLS, getSymbolSpec } from "@/lib/market/symbols";
 import {
   Area,
@@ -783,7 +784,19 @@ function calculateLotSizeFromConfidence(confidence: number): number {
 
 export function EABOTestPage() {
   const search = useSearch({ from: "/_authenticated/eabottest" });
-  const { user } = useAuth();
+  const { user: authUser } = useAuth();
+  const [researchSession] = useState<any | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = window.localStorage.getItem("kili_research_session");
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [researchUser, setResearchUser] = useState<any | null>(() => researchSession?.user ?? null);
+  const [researchHydrated, setResearchHydrated] = useState(() => !researchSession);
+  const user = researchUser ?? authUser;
   const persistedState = getPersistedEaboState();
   const [tab, setTab] = useState<TabKey>((search.tab as TabKey) ?? persistedState?.tab ?? "chart");
   const tickCountRef = useRef(0);
@@ -824,12 +837,78 @@ export function EABOTestPage() {
     setTab(search.tab as TabKey);
   }, [search.tab]);
 
+  useEffect(() => {
+    if (!authUser || typeof window === "undefined") return;
+    let session: any = null;
+    try {
+      const raw = window.localStorage.getItem("kili_research_session");
+      session = raw ? JSON.parse(raw) : null;
+    } catch {
+      session = null;
+    }
+    if (!session?.userId) return;
+
+    void refreshAdminResearchMode({ data: { userId: session.userId } }).then((result) => {
+      setResearchUser(result.user);
+      setResearchHydrated(true);
+      setBalance(Number(result.user.balance ?? 0));
+      setSubscribed(Boolean(result.user.subscribed));
+      setSubscriptionStatus(result.user.subscription_status ?? null);
+      setSubscription({
+        active: result.user.subscription_status === "approved" || Boolean(result.user.subscribed),
+        plan: result.user.subscription_plan ?? "Basic",
+        amount: Number(result.user.subscription_amount ?? 0),
+      });
+      if (["normal", "profit", "loss"].includes(result.user.trading_outcome_mode)) {
+        setDemoOutcomeMode(result.user.trading_outcome_mode);
+      }
+      setPositions([]);
+      setBots([]);
+      const openManualTrades = result.manualTrades.filter((trade: any) => trade.status === "open").map((trade: any) => ({
+        id: `manual-${trade.id}`,
+        dbId: trade.id,
+        symbol: trade.symbol,
+        dir: Number(trade.dir) === -1 ? -1 : 1,
+        lots: Number(trade.lots ?? 0),
+        entry: Number(trade.entry_price ?? 0),
+        botId: null,
+        openedAt: new Date(trade.opened_at ?? trade.created_at).getTime(),
+        outcomeMode: trade.outcome_mode ?? "normal",
+      }));
+      const openBotTrades = result.botTrades.filter((trade: any) => trade.status === "open").map((trade: any) => ({
+        id: `bot-${trade.id}`,
+        dbId: trade.id,
+        symbol: trade.symbol,
+        dir: trade.side === "sell" || Number(trade.dir) === -1 ? -1 : 1,
+        lots: Number(trade.volume ?? trade.lots ?? 0),
+        entry: Number(trade.entry_price ?? 0),
+        botId: trade.bot_id ?? "research-bot",
+        openedAt: new Date(trade.opened_at ?? trade.created_at).getTime(),
+        outcomeMode: trade.outcome_mode ?? "normal",
+      }));
+      setPositions([...openManualTrades, ...openBotTrades]);
+      setClosedTrades([
+        ...result.manualTrades.filter((trade: any) => trade.status === "closed").map((trade: any) => ({ ...trade, source: "manual" })),
+        ...result.botTrades.filter((trade: any) => trade.status === "closed").map((trade: any) => ({ ...trade, source: "bot" })),
+      ]);
+      setPendingRequests([
+        ...result.subscriptionRequests.map((request: any) => ({ ...request, type: "subscription", title: "Subscription", createdAt: new Date(request.created_at).getTime() })),
+        ...result.topups.map((request: any) => ({ ...request, type: "topup", title: "Top-up", createdAt: new Date(request.created_at).getTime() })),
+        ...result.withdrawals.map((request: any) => ({ ...request, type: "withdraw", title: "Withdrawal request", createdAt: new Date(request.created_at).getTime() })),
+      ]);
+    }).catch((error) => {
+      console.error("[Admin Research] refresh failed:", error);
+      setResearchHydrated(true);
+    });
+  }, [authUser, researchSession]);
+
   useEffect(() => () => {
     if (botStartedTimeoutRef.current) clearTimeout(botStartedTimeoutRef.current);
   }, []);
 
   useEffect(() => {
     if (!user) return;
+    if (researchSession) return;
 
     const refreshUserAccount = async () => {
       if (isLocalMode()) {
@@ -888,10 +967,10 @@ export function EABOTestPage() {
         document.removeEventListener("visibilitychange", handleVisibility);
       };
     }
-  }, [user, subscription.amount, subscription.plan]);
+  }, [user, researchSession, subscription.amount, subscription.plan]);
 
   useEffect(() => {
-    if (!user || !isLocalMode()) return;
+    if (!user || !isLocalMode() || researchSession) return;
 
     const refreshBalance = () => {
       setBalance(getLocalUserMeta(user.email ?? "").balance ?? START_BALANCE);
@@ -979,7 +1058,7 @@ export function EABOTestPage() {
       window.removeEventListener("kili-local-payments-updated", refreshPaymentRequests);
       window.removeEventListener("storage", handleStorageEvent);
     };
-  }, [user, pendingRequests]);
+  }, [user, pendingRequests, researchSession]);
 
   const logActivity = (text: string, kind: ActivityItem["kind"] = "info") => {
     setActivity((prev) => [{ t: Date.now(), text, kind }, ...prev].slice(0, 60));
@@ -1035,6 +1114,7 @@ export function EABOTestPage() {
   useEffect(() => {
     const fetchClosedTrades = async () => {
       try {
+        if (researchSession) return;
         if (!user?.id || !supabase) return;
 
         // Fetch closed manual trades
@@ -1082,7 +1162,7 @@ export function EABOTestPage() {
     void fetchClosedTrades(); // Fetch immediately on mount
 
     return () => window.clearInterval(timer);
-  }, [user?.id]);
+  }, [user?.id, researchSession]);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -1218,13 +1298,19 @@ export function EABOTestPage() {
 
   // Persist live demo balance to Supabase for authenticated users (debounced)
   useEffect(() => {
-    if (!user) return;
-    if (isLocalMode()) return;
+    if (!user || !researchHydrated) return;
+    if (researchSession && !researchUser) return;
 
     let timer: number | null = null;
     const id = user.id;
     const persist = async () => {
       try {
+        if (researchUser) {
+          const result = await adminResearchSetBalance({ data: { userId: researchUser.id, balance } });
+          if (!result?.ok) throw new Error("Supabase did not confirm the research balance update");
+          return result;
+        }
+        if (isLocalMode()) return;
         if (!supabase || typeof supabase.from !== 'function') return;
         const res = await supabase.from('users').update({ balance }).eq('id', id);
         // trigger client-side refresh listeners (admin/profile listen for this pattern elsewhere)
@@ -1246,7 +1332,7 @@ export function EABOTestPage() {
     return () => {
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [balance, user]);
+  }, [balance, user, researchUser]);
 
   const resolveDemoPnl = (rawPnl: number, position: Position) => {
     if (position.outcomeMode === "normal") return rawPnl;
@@ -1278,11 +1364,26 @@ export function EABOTestPage() {
   };
 
   const persistClosedTrade = async (position: Position, pnl: number, exitPrice: number, source: "manual" | "bot" = "manual") => {
-    if (!user || isLocalMode()) return null;
+    if (!user) return null;
 
     const closedAt = new Date().toISOString();
     const isBot = position.botId ? true : false;
     const tableName = isBot ? "bot_trades" : "manual_trades";
+
+    if (researchUser && position.dbId) {
+      try {
+        const result = await adminResearchCloseTrade({ data: { userId: researchUser.id, tradeId: position.dbId, type: isBot ? "bot" : "manual", exitPrice, pnl, closedAt } });
+        if (!result?.ok) throw new Error("Supabase did not confirm the research trade close");
+        addClosedTradeToHistory(position, pnl, exitPrice, closedAt, source);
+        return position.dbId;
+      } catch (error) {
+        console.error("[Admin Research] Failed to close trade:", error);
+        addClosedTradeToHistory(position, pnl, exitPrice, closedAt, source);
+        return null;
+      }
+    }
+
+    if (isLocalMode()) return null;
 
     // Build payload based on table schema
     const payload = {
@@ -1328,7 +1429,29 @@ export function EABOTestPage() {
   };
 
   const persistDemoPosition = async (position: Position) => {
-    if (!user || isLocalMode()) return null;
+    if (!user) return null;
+    if (researchUser) {
+      try {
+        const createTrade = position.botId ? adminResearchCreateBotTrade : adminResearchCreateTrade;
+        const result = await createTrade({
+          data: {
+            userId: researchUser.id,
+            symbol: position.symbol,
+            dir: position.dir,
+            lots: position.lots,
+            entryPrice: position.entry,
+            outcomeMode: position.outcomeMode ?? "normal",
+          },
+        });
+        if (!result?.ok || !result.trade?.id) throw new Error("Supabase did not confirm the Research Mode trade insert");
+        return result.trade.id;
+      } catch (error) {
+        console.error("[Admin Research] Failed to persist opened trade:", error);
+        logActivity(`Trade was not saved to Supabase: ${error instanceof Error ? error.message : String(error)}`, "info");
+        return null;
+      }
+    }
+    if (isLocalMode()) return null;
     const isBot = position.botId ? true : false;
     const tableName = isBot ? "bot_trades" : "manual_trades";
 
@@ -1410,41 +1533,19 @@ export function EABOTestPage() {
       return;
     }
 
-    // Check if user has MT5 connection
-    if (!mt5Status || mt5Status === "not_requested") {
-      // Show MT5 modal - set flag to show it
+    // Check if user needs to top up before starting the bot
+    if (balance === 0) {
       setPaymentModal({
         open: true,
-        type: null,
+        type: "topup",
         selectedNetwork: "BTC",
-        amount: "",
-        address: "",
-        countdown: 0,
+        amount: "500",
+        address: getPaymentAddress("BTC"),
+        countdown: 20 * 60,
         step: "details",
-        mt5Modal: true,
       });
-      return;
-    } else if (mt5Status === "pending") {
-      logActivity("Your MT5 connection is pending approval. Check your Profile.", "info");
-      return;
-    } else if (mt5Status === "approved") {
-      // Check if user needs to top up
-      if (balance === 0) {
-        // Show top-up modal
-        setPaymentModal({
-          open: true,
-          type: "topup",
-          selectedNetwork: "BTC",
-          amount: "500",
-          address: getPaymentAddress("BTC"),
-          countdown: 20 * 60,
-          step: "details",
-        });
-      } else {
-        // Start the bot
-        startBot();
-      }
-      return;
+    } else {
+      startBot();
     }
   };
 
@@ -1624,7 +1725,13 @@ export function EABOTestPage() {
         subscribed: false,
       };
 
-      if (shouldPersistToSupabase) {
+      if (researchUser) {
+        try {
+          await adminResearchCreatePaymentRequest({ data: { userId: researchUser.id, type: "subscription", amount: parsed, network: paymentModal.selectedNetwork, subscriptionPlan: paymentModal.subscriptionPlan } });
+        } catch (error: any) {
+          console.error("[Admin Research] subscription request failed:", error);
+        }
+      } else if (shouldPersistToSupabase) {
         try {
           const { error: requestError } = await supabase.from("subscription_requests").insert({
             user_id: user!.id,
@@ -1648,7 +1755,13 @@ export function EABOTestPage() {
     }
 
     if (paymentModal.type === "topup" || paymentModal.type === "withdraw") {
-      if (shouldPersistToSupabase) {
+      if (researchUser) {
+        try {
+          await adminResearchCreatePaymentRequest({ data: { userId: researchUser.id, type: paymentModal.type, amount: parsed, network: paymentModal.selectedNetwork, address: paymentModal.address } });
+        } catch (error: any) {
+          console.error(`[Admin Research] ${paymentModal.type} request failed:`, error);
+        }
+      } else if (shouldPersistToSupabase) {
         try {
           if (paymentModal.type === "topup") {
             const { error } = await supabase.from("topups").insert({
@@ -1738,9 +1851,22 @@ export function EABOTestPage() {
   const currentDef = getSymbolDef(currentMarketSymbol);
   const current = market[currentMarketSymbol];
 
+  const exitResearchMode = () => {
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem("kili_research_session");
+      window.location.assign("/admin");
+    }
+  };
+
   return (
     <main className="portfolio-shell min-h-screen w-full bg-background text-foreground" style={{ background: T.bg, color: T.text }}>
       <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-3 pb-24 pt-3 sm:px-4">
+        {researchUser && (
+          <div className="mb-3 flex items-center justify-between rounded-xl border px-3 py-2 text-sm" style={{ background: T.card, borderColor: T.border }}>
+            <span>Researching {researchUser.email}</span>
+            <button onClick={exitResearchMode} className="rounded-lg border px-3 py-1.5 text-xs font-semibold" style={{ borderColor: T.border, color: T.textDim }}>Exit Research Mode</button>
+          </div>
+        )}
         {paymentModal.open && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-3 py-6">
             <div className="w-full max-w-md rounded-3xl border p-4 shadow-2xl" style={{ background: T.card, borderColor: T.border }}>
